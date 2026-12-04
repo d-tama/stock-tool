@@ -1487,9 +1487,29 @@
     <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
   </button>
   <div class="top-actions">
+    <a id="paperLink" class="paper-link" hidden>AI仮想売買</a>
     <button id="themeToggle" class="theme-toggle" onclick="toggleThemeAnimated(event)" aria-label="ダーク/ライト切替"></button>
   </div>
 </header>
+<style>
+  .paper-link{font-size:12px; white-space:nowrap; color:var(--ink); text-decoration:none; border:1px solid var(--line); border-radius:999px; background:var(--surface-btn); padding:6px 12px;}
+  .paper-link:hover{border-color:var(--ink-soft);}
+  .paper-link[hidden]{display:none;}
+</style>
+<script>
+// 自分の AI 仮想売買の結果へのボタン。住所は公開コードに書かず、?paper=<住所> で一度開いた端末にだけ覚える
+// （受け付けるのは Tailscale の https の住所だけ。?paper= を空にすると消える）
+(() => {
+  const ok = u => { try { const x = new URL(u); return x.protocol === 'https:' && x.hostname.endsWith('.ts.net'); } catch { return false; } };
+  const given = new URLSearchParams(location.search).get('paper');
+  try {
+    if(given === '') localStorage.removeItem('paperUrl');
+    else if(given && ok(given)) localStorage.setItem('paperUrl', given);
+    const url = localStorage.getItem('paperUrl');
+    if(url && ok(url)){ const a = document.getElementById('paperLink'); a.href = url; a.hidden = false; }
+  } catch {}
+})();
+</script>
 
 <div class="wrap">
   <section class="panel hero" id="sec-top">
