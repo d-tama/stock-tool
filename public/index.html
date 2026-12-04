@@ -1495,7 +1495,23 @@
   .paper-link{font-size:12px; white-space:nowrap; color:var(--ink); text-decoration:none; border:1px solid var(--line); border-radius:999px; background:var(--surface-btn); padding:6px 12px;}
   .paper-link:hover{border-color:var(--ink-soft);}
   .paper-link[hidden]{display:none;}
+  .paper-modal{width:min(900px, calc(100vw - 24px)); height:min(900px, calc(100dvh - 40px)); max-width:none; max-height:none; padding:0; border:1px solid var(--line); border-radius:16px; overflow:hidden; background:var(--paper); color:var(--ink);
+    opacity:0; transform:translateY(16px) scale(.96);
+    transition:opacity 200ms cubic-bezier(.5,0,.75,0), transform 200ms cubic-bezier(.5,0,.75,0), overlay 200ms allow-discrete, display 200ms allow-discrete;}
+  .paper-modal[open]{display:flex; flex-direction:column; opacity:1; transform:none; transition-duration:260ms; transition-timing-function:cubic-bezier(.16,1,.3,1);}
+  @starting-style{ .paper-modal[open]{opacity:0; transform:translateY(16px) scale(.96);} }
+  .paper-modal::backdrop{background:rgba(0,0,0,.55);}
+  .paper-bar{display:flex; align-items:center; gap:12px; padding:8px 8px 8px 16px; border-bottom:1px solid var(--line); font-size:13px;}
+  .paper-bar b{margin-right:auto; white-space:nowrap;}
+  .paper-bar a{color:var(--ink-soft); white-space:nowrap;}
+  .paper-bar button{width:32px; height:32px; border:0; border-radius:50%; background:none; color:var(--ink); font-size:20px; line-height:1; cursor:pointer;}
+  .paper-modal iframe{flex:1; width:100%; border:0;}
+  @media(prefers-reduced-motion:reduce){ .paper-modal{transform:none !important; transition:none !important;} }
 </style>
+<dialog class="paper-modal" id="paperModal" aria-label="AI仮想売買">
+  <div class="paper-bar"><b>AI仮想売買</b><a id="paperNewTab" target="_blank" rel="noopener">別のタブで開く</a><button type="button" id="paperClose" aria-label="閉じる">×</button></div>
+  <iframe id="paperFrame" title="AI仮想売買の結果" allow="local-network-access"></iframe>
+</dialog>
 <script>
 // 自分の AI 仮想売買の結果へのボタン。住所は公開コードに書かず、?paper=<住所> で一度開いた端末にだけ覚える
 // （受け付けるのは Tailscale の https の住所だけ。?paper= を空にすると消える）
@@ -1506,7 +1522,19 @@
     if(given === '') localStorage.removeItem('paperUrl');
     else if(given && ok(given)) localStorage.setItem('paperUrl', given);
     const url = localStorage.getItem('paperUrl');
-    if(url && ok(url)){ const a = document.getElementById('paperLink'); a.href = url; a.hidden = false; }
+    if(url && ok(url)){
+      const $ = id => document.getElementById(id);
+      const a = $('paperLink'), modal = $('paperModal');
+      a.href = url; a.hidden = false; $('paperNewTab').href = url;
+      a.addEventListener('click', e => {
+        if(e.ctrlKey || e.metaKey || e.shiftKey) return;
+        e.preventDefault();
+        $('paperFrame').src = url; // 開くたびに最新の結果を読み直す
+        modal.showModal();
+      });
+      $('paperClose').addEventListener('click', () => modal.close());
+      modal.addEventListener('click', e => { if(e.target === modal) modal.close(); });
+    }
   } catch {}
 })();
 </script>
