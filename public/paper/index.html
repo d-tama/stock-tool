@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI仮想売買 | マーケット観測所</title>
+<style>
+  :root{--paper:#F4EFE3;--card:#FBF8F0;--ink:#1d1b16;--soft:#6b6558;--line:#d9d0bb;--up:#c0392b;--down:#2a5d9f;}
+  @media (prefers-color-scheme: dark){:root{--paper:#0F1720;--card:#162130;--ink:#e8e6e0;--soft:#9aa5b1;--line:#2a3a4d;--up:#ff7b6b;--down:#6fa8ee;}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.6 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+  .wrap{max-width:860px;margin:0 auto;padding:16px}
+  header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+  header a{color:var(--ink);text-decoration:none;font-size:13px;border:1px solid var(--line);border-radius:999px;padding:6px 12px}
+  h1{font-size:18px;margin:0}
+  h2{font-size:14px;margin:0 0 8px;color:var(--soft)}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px 8px;margin-bottom:6px}
+  .k{font-size:12px;color:var(--soft)} .v{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .pos{color:var(--up)} .neg{color:var(--down)}
+  table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+  th,td{padding:6px 4px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+  th:first-child,td:first-child{text-align:left} th{font-weight:600;color:var(--soft);font-size:12px}
+  .tbl{overflow-x:auto}
+  .tag{font-size:12px;border-radius:4px;padding:1px 6px;border:1px solid var(--line)}
+  .tag.buy{color:var(--up)} .tag.sell{color:var(--down)}
+  .note{font-size:12px;color:var(--soft)} .empty{color:var(--soft);padding:8px 0}
+  svg{width:100%;height:auto;display:block}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1>AI仮想売買（練習用）</h1><a href="/">← チャートへ</a></header>
+  <div id="root"><div class="panel empty">読み込み中…</div></div>
+  <p class="note">架空のお金での練習です。実際の売買や発注は一切行いません。売買は既存の「総合判定」（移動平均・RSI・ボリンジャー・MACD・200日線の機械的な集計）に従うだけで、投資の勧誘・助言ではありません。</p>
+</div>
+<script>
+const yen = n => (n < 0 ? '-' : '') + Math.abs(Math.round(n)).toLocaleString() + '円';
+const cls = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
+const el = (t, props, ...kids) => { const e = document.createElement(t); Object.assign(e, props || {}); kids.flat().forEach(k => e.append(k)); return e; };
+const panel = (title, ...kids) => el('div', {className:'panel'}, el('h2', {textContent:title}), ...kids);
+const table = (head, rows) => el('div', {className:'tbl'}, el('table', {}, el('thead', {}, el('tr', {}, head.map(h => el('th', {textContent:h})))), el('tbody', {}, rows)));
+const tr = cells => el('tr', {}, cells.map(c => c instanceof Node ? c : el('td', {textContent:String(c)})));
+
+function chart(hist, base){
+  const W = 640, H = 180, p = 8;
+  const vals = hist.map(h => h.equity).concat(base);
+  const lo = Math.min(...vals), hi = Math.max(...vals), span = (hi - lo) || 1;
+  const x = i => p + (hist.length < 2 ? (W - 2*p) / 2 : i * (W - 2*p) / (hist.length - 1));
+  const y = v => H - p - (v - lo) / span * (H - 2*p);
+  const pts = hist.map((h, i) => `${x(i).toFixed(1)},${y(h.equity).toFixed(1)}`).join(' ');
+  const last = hist[hist.length - 1].equity;
+  const color = last >= base ? 'var(--up)' : 'var(--down)';
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const line0 = document.createElementNS(ns, 'line');
+  [['x1',p],['x2',W-p],['y1',y(base)],['y2',y(base)],['stroke','var(--line)'],['stroke-dasharray','4 4']].forEach(([k,v]) => line0.setAttribute(k, v));
+  const pl = document.createElementNS(ns, 'polyline');
+  [['points',pts],['fill','none'],['stroke',color],['stroke-width','2'],['stroke-linejoin','round']].forEach(([k,v]) => pl.setAttribute(k, v));
+  svg.append(line0, pl);
+  if(hist.length === 1){ const c = document.createElementNS(ns, 'circle'); [['cx',x(0)],['cy',y(last)],['r',4],['fill',color]].forEach(([k,v]) => c.setAttribute(k, v)); svg.append(c); }
+  return svg;
+}
+
+fetch('state.json', {cache:'no-store'}).then(r => { if(!r.ok) throw 0; return r.json(); }).then(s => {
+  const root = document.getElementById('root'); root.textContent = '';
+  const last = s.history[s.history.length - 1];
+  const pnl = last.equity - s.initialCash, pct = pnl / s.initialCash * 100;
+  root.append(
+    panel('現在', el('div', {className:'cards'},
+      el('div', {}, el('div', {className:'k', textContent:'評価額'}), el('div', {className:'v', textContent:yen(last.equity)})),
+      el('div', {}, el('div', {className:'k', textContent:'通算の損益'}), el('div', {className:'v ' + cls(pnl), textContent:`${pnl>=0?'+':''}${yen(pnl)}`}), el('div', {className:'k ' + cls(pnl), textContent:`${pct>=0?'+':''}${pct.toFixed(2)}%`})),
+      el('div', {}, el('div', {className:'k', textContent:'現金'}), el('div', {className:'v', textContent:yen(s.cash)}))),
+      el('div', {className:'note', textContent:`${last.date} の終値まで反映 ／ 初期資金 ${yen(s.initialCash)} ／ 更新 ${new Date(s.updatedAt).toLocaleString('ja-JP')}`})),
+    panel('評価額の推移', chart(s.history, s.initialCash))
+  );
+  const pos = Object.entries(s.positions);
+  root.append(panel('保有中', pos.length ? table(['銘柄','株数','取得単価','現在値','損益'], pos.map(([sym, p]) => {
+    const cur = (s.signals[sym] || {}).price ?? p.avgPrice, g = (cur - p.avgPrice) * p.shares;
+    return tr([`${p.name}（${sym}）`, p.shares.toLocaleString(), p.avgPrice.toLocaleString(), cur.toLocaleString(), el('td', {className:cls(g), textContent:(g>=0?'+':'')+yen(g)})]);
+  })) : el('div', {className:'empty', textContent:'保有している銘柄はありません'})));
+  root.append(panel('今日の判定（固定リスト）', table(['銘柄','終値','判定','スコア','RSI'], Object.entries(s.signals).map(([sym, g]) =>
+    g.error ? tr([`${g.name}（${sym}）`, '取得できず', '', '', '']) : tr([`${g.name}（${sym}）`, g.price.toLocaleString(), g.text, g.score ?? '-', g.rsi ?? '-'])))));
+  const tr10 = s.trades.slice(-30).reverse();
+  root.append(panel('売買の履歴（新しい順・最大30件）', tr10.length ? table(['日付','銘柄','売買','株数','価格','理由'], tr10.map(t =>
+    tr([t.date, t.name, el('td', {}, el('span', {className:'tag ' + t.side, textContent:t.side === 'buy' ? '買' : '売'})), t.shares.toLocaleString(), t.price.toLocaleString(), t.reason]))) : el('div', {className:'empty', textContent:'まだ売買はありません'})));
+  const c = s.config || {};
+  root.append(panel('ルール', el('div', {className:'note', textContent:`総合判定のスコアが ${c.buyScore} 以上で買い（1銘柄は初期資金の1/${c.maxPositions}まで、${c.lotSize}株単位）、${c.sellScore} 以下または取得単価から-${c.stopLossPct}%で全部売り。前日までの確定した終値で約定したものとして計算します。`})));
+}).catch(() => {
+  const root = document.getElementById('root'); root.textContent = '';
+  root.append(el('div', {className:'panel empty', textContent:'まだ結果がありません。毎朝の売買が始まると、ここに表示されます。'}));
+});
+</script>
+</body>
+</html>
