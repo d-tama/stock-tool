@@ -1,4 +1,4 @@
-const CACHE = 'mkt-v30';
+const CACHE = 'mkt-v31';
 const STATIC = [
   '/',
   '/index.html',
@@ -29,8 +29,8 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  // HTML: network-first（常に最新を取得。オフライン時のみキャッシュにフォールバック）
-  if(url.pathname === '/' || url.pathname.endsWith('.html')){
+  // HTML と銘柄リスト: network-first（常に最新を取得。オフライン時のみキャッシュにフォールバック）
+  if(url.pathname === '/' || url.pathname.endsWith('.html') || url.pathname === '/universe.json'){
     e.respondWith(
       fetch(e.request).then(res => {
         if(res.ok){ const clone = res.clone(); caches.open(CACHE).then(c => c.put(e.request, clone)); }

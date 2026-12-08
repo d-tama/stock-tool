@@ -4075,7 +4075,7 @@ async function loadHeat(market){
   const d = heatData[market] = {t: Date.now(), rows: old?.rows || [], loading: true, failed: 0};
   try{
     if(!_universe){
-      const r = await fetch('/universe.json');
+      const r = await fetch('/universe.json?v=2');
       if(!r.ok) throw new Error('universe');
       _universe = await r.json();
     }
@@ -4227,7 +4227,7 @@ async function loadScan(market){
   const d = scanData[market] = {t: Date.now(), items: [], closes: {}, done: 0, loading: true, failed: 0};
   try{
     if(!_universe){
-      const r = await fetch('/universe.json');
+      const r = await fetch('/universe.json?v=2');
       if(!r.ok) throw new Error('universe');
       _universe = await r.json();
     }
