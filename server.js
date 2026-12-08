@@ -330,6 +330,30 @@ app.get('/api/quote', async (req, res) => {
   }
 });
 
+// 一覧のスクリーニング用：複数銘柄の日足の終値をまとめて返す（Yahoo 側の上限で1回20銘柄まで）
+app.get('/api/closes', async (req, res) => {
+  const symbols = String(req.query.symbols || '').split(',').filter(Boolean);
+  if (!symbols.length || symbols.length > 20) return res.status(400).json({ error: 'symbols must be 1-20 items' });
+
+  try {
+    const url = `https://query1.finance.yahoo.com/v8/finance/spark?symbols=${symbols.map(encodeURIComponent).join(',')}&range=2y&interval=1d`;
+    const r = await fetchWithRetry(url, { headers: YF_HEADERS });
+    if (!r.ok) return res.status(r.status).json({ error: `Yahoo Finance HTTP ${r.status}` });
+    const json = await r.json();
+
+    const data = {};
+    for (const s of symbols) {
+      const closes = (json?.[s]?.close || []).filter(v => v != null);
+      if (closes.length) data[s] = closes;
+    }
+    // 同じ組み合わせは Vercel の CDN に10分覚えさせ、Yahoo への問い合わせを減らす
+    res.set('Cache-Control', 'public, max-age=0, s-maxage=600, stale-while-revalidate=300');
+    res.json({ data });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 if (require.main === module) {

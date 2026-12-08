@@ -1039,6 +1039,15 @@
 
   /* ウォッチリストの一覧（モーダル）。開き方・閉じ方は銘柄切り替えの窓と同じ */
   .picker.watch-modal{top:8vh; width:min(760px, calc(100vw - 32px)); max-height:82vh;}
+  .scan-btn{font-family:inherit; font-size:12px; white-space:nowrap; color:var(--ink); border:1px solid var(--line); border-radius:999px; background:var(--surface-btn); padding:6px 12px; cursor:pointer;}
+  .scan-btn:hover{border-color:var(--ink-soft);}
+  .picker.scan-modal{height:82vh;}
+  .scan-sep{width:1px; align-self:stretch; background:var(--line); flex-shrink:0; margin:0 4px;}
+  .scan-note{margin:0; padding:8px 18px; font-size:11.5px; color:var(--ink-soft);}
+  .scan-modal .wm-sort .pill{white-space:nowrap; flex-shrink:0;}
+  .scan-modal .wm-name em{font-style:normal; font-size:11px; color:var(--ink-soft); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .scan-retry{margin-left:8px;}
+  @media(max-width:640px){ .picker.scan-modal{height:88vh;} }
   .wm-head{display:flex; align-items:center; gap:10px; padding:16px 18px 8px;}
   .wm-head h2{font-family:'Shippori Mincho', serif; font-size:16px; letter-spacing:.12em; margin:0; display:flex; align-items:center; gap:8px;}
   .wm-head h2 span{font-family:'JetBrains Mono', monospace; font-size:11px; letter-spacing:0; padding:0 7px; border-radius:8px; background:color-mix(in srgb, var(--ink) 8%, transparent);}
@@ -1487,6 +1496,7 @@
     <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
   </button>
   <div class="top-actions">
+    <button class="scan-btn" onclick="openScanModal()" aria-haspopup="dialog">注目銘柄</button>
     <a id="paperLink" class="paper-link" hidden>AI仮想売買</a>
     <button id="themeToggle" class="theme-toggle" onclick="toggleThemeAnimated(event)" aria-label="ダーク/ライト切替"></button>
   </div>
@@ -1594,6 +1604,18 @@
   </div>
   <div class="wm-sort" id="wmSort" role="group" aria-label="並べ替え"></div>
   <div class="list" id="wmList"></div>
+</div>
+
+<div class="scrim" id="scanScrim" onclick="closeScanModal()"></div>
+<div class="picker watch-modal scan-modal" id="scanModal" role="dialog" aria-modal="true" aria-labelledby="scanTitle">
+  <div class="grab"></div>
+  <div class="wm-head">
+    <h2 id="scanTitle">注目銘柄<span id="scanCount" hidden></span></h2>
+    <button class="wm-close" onclick="closeScanModal()" aria-label="閉じる">×</button>
+  </div>
+  <div class="wm-sort" id="scanFilters"></div>
+  <p class="scan-note" id="scanNote" aria-live="polite"></p>
+  <div class="list" id="scanList"></div>
 </div>
 
 <script>
@@ -3969,8 +3991,132 @@ function quickVerdict(closes, maDays){
   const dist = m200 ? (p - m200) / m200 * 100 : null;
   cls.push(dist == null ? 'neutral' : dist < -8 ? 'buy' : dist > 12 ? 'sell' : 'neutral');
   const score = cls.filter(c => c === 'buy').length - cls.filter(c => c === 'sell').length;
-  return score >= 2 ? {text:'注目', cls:'buy'} : score <= -2 ? {text:'過熱注意', cls:'sell'} : {text:'様子見', cls:'neutral'};
+  const v = score >= 2 ? {text:'注目', cls:'buy'} : score <= -2 ? {text:'過熱注意', cls:'sell'} : {text:'様子見', cls:'neutral'};
+  // 判定と同じ向きになった指標の名前（一覧で「なぜ」を添える）
+  const names = {buy: ['上昇トレンド', 'RSI売られ過ぎ', 'バンド下抜け', '上昇モメンタム', '長期線より下'],
+                 sell: ['下降トレンド', 'RSI買われ過ぎ', 'バンド上抜け', '下降モメンタム', '長期線より上']}[v.cls];
+  v.score = score;
+  v.reasons = names ? names.filter((_, i) => cls[i] === v.cls) : [];
+  return v;
 }
+
+// ---------- 注目銘柄の一覧（決まった銘柄を一括で判定して、当てはまるものだけ並べる） ----------
+const SCAN_MARKETS = [['jp', '日経225'], ['us', '米国の主要株']];
+const SCAN_KINDS = [['buy', '注目'], ['sell', '過熱注意']];
+const scanData = {};   // 市場ごとの {t, items, closes, done, loading, failed}
+let scanMarket = 'jp', scanKind = 'buy', scanOpen = false, _scanReturn = null, _universe = null;
+
+function openScanModal(){
+  _scanReturn = document.activeElement;
+  scanOpen = true;
+  document.getElementById('scanScrim').classList.add('open');
+  document.getElementById('scanModal').classList.add('open');
+  loadScan(scanMarket);
+  renderScan();
+  setTimeout(() => document.querySelector('#scanFilters .pill.active')?.focus(), 60);
+}
+function closeScanModal(){
+  if(!scanOpen) return;
+  scanOpen = false;
+  document.getElementById('scanScrim').classList.remove('open');
+  document.getElementById('scanModal').classList.remove('open');
+  if(_scanReturn && _scanReturn.focus) _scanReturn.focus();
+}
+function setScanMarket(k){ scanMarket = k; document.getElementById('scanList').scrollTop = 0; loadScan(k); renderScan(); }
+function setScanKind(k){ scanKind = k; document.getElementById('scanList').scrollTop = 0; renderScan(); }
+
+// 20銘柄ずつ取りに行き、届いた分から表に出す。取れた結果は10分使い回す
+async function loadScan(market){
+  const old = scanData[market];
+  if(old && (old.loading || (!old.failed && Date.now() - old.t < 600000))) return;
+  const d = scanData[market] = {t: Date.now(), items: [], closes: {}, done: 0, loading: true, failed: 0};
+  try{
+    if(!_universe){
+      const r = await fetch('/universe.json');
+      if(!r.ok) throw new Error('universe');
+      _universe = await r.json();
+    }
+    d.items = _universe[market];
+    const chunks = [];
+    for(let i = 0; i < d.items.length; i += 20) chunks.push(d.items.slice(i, i + 20).map(x => x[0]));
+    const worker = async () => {
+      while(chunks.length){
+        const c = chunks.shift();
+        try{
+          const r = await fetch('/api/closes?symbols=' + c.map(encodeURIComponent).join(','));
+          if(!r.ok) throw new Error('HTTP ' + r.status);
+          const got = (await r.json()).data;
+          Object.assign(d.closes, got);
+          d.failed += c.filter(s => !got[s]).length;
+        }catch(e){ d.failed += c.length; }
+        d.done += c.length;
+        if(scanOpen && scanMarket === market) renderScan();
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+  }catch(e){ d.failed = d.failed || 1; }
+  d.loading = false;
+  d.t = Date.now();
+  if(scanOpen && scanMarket === market) renderScan();
+}
+
+function renderScan(){
+  const d = scanData[scanMarket];
+  const filters = document.getElementById('scanFilters');
+  const focused = filters.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  const pill = (fn, cur) => ([k, l]) =>
+    `<button class="pill ${k===cur?'active':''}" data-k="${k}" aria-pressed="${k===cur}" onclick="${fn}('${k}')">${l}</button>`;
+  filters.innerHTML = SCAN_MARKETS.map(pill('setScanMarket', scanMarket)).join('')
+    + '<span class="scan-sep"></span>' + SCAN_KINDS.map(pill('setScanKind', scanKind)).join('');
+  if(focused) filters.querySelector(`[data-k="${focused}"]`)?.focus();
+
+  const rows = [];
+  (d?.items || []).forEach(([symbol, name]) => {
+    const closes = d.closes[symbol];
+    const v = closes && quickVerdict(closes, state.maDays);
+    if(!v || v.cls !== scanKind) return;
+    const n = closes.length - 1;
+    rows.push({symbol, name, v, closes, price: closes[n], chg: (closes[n] / closes[n-1] - 1) * 100});
+  });
+  // 当てはまる指標が多い順。同じなら、注目は下げの大きい順・過熱注意は上げの大きい順
+  const dir = scanKind === 'buy' ? 1 : -1;
+  rows.sort((a, b) => Math.abs(b.v.score) - Math.abs(a.v.score) || dir * (a.chg - b.chg));
+
+  const label = SCAN_KINDS.find(k => k[0] === scanKind)[1];
+  const count = document.getElementById('scanCount');
+  count.hidden = !rows.length;
+  count.textContent = rows.length;
+
+  const note = document.getElementById('scanNote');
+  if(!d || d.loading){
+    note.textContent = `調べています… ${d?.done || 0} / ${d?.items.length || '…'}`;
+  } else {
+    const time = new Date(d.t).toLocaleTimeString('ja-JP', {hour:'2-digit', minute:'2-digit'});
+    note.innerHTML = d.failed
+      ? `一部の銘柄を取得できませんでした<button class="pill scan-retry" onclick="loadScan(scanMarket);renderScan()">もう一度</button>`
+      : `${d.items.length}銘柄を日足で判定（${time} 時点）。売買をすすめるものではありません`;
+  }
+
+  const list = document.getElementById('scanList');
+  const top = list.scrollTop;
+  const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+  list.innerHTML = rows.length ? rows.map(w => `
+    <button class="wm-row" data-s="${esc(w.symbol)}" data-n="${esc(w.name)}">
+      <span class="wm-name"><b>${esc(w.name)}</b><small>${esc(w.symbol)}</small><em>${w.v.reasons.join('・')}</em></span>
+      <svg class="wm-spark" viewBox="0 0 120 36" preserveAspectRatio="none" aria-hidden="true">${sparklineInner('scf-' + cssSafe(w.symbol), w.closes.slice(-60))}</svg>
+      <span class="wm-price">${fmtPrice(w.price)}</span>
+      <span class="wm-chg ${w.chg >= 0 ? 'up' : 'down'}">${(w.chg>=0?'+':'') + w.chg.toFixed(2)}%</span>
+      <span class="watch-verdict ${w.v.cls}">${w.v.text}</span>
+    </button>`).join('')
+    : `<div class="empty">${!d || d.loading ? '' : `いま「${label}」の銘柄はありません`}</div>`;
+  list.scrollTop = top;
+  list.querySelectorAll('.wm-row').forEach(b => b.onclick = () => {
+    closeScanModal();
+    if(b.dataset.s !== state.symbol) setSymbol(b.dataset.s, b.dataset.n);
+    scrollTo({top: 0});
+  });
+}
+document.addEventListener('keydown', e => { if(e.key === 'Escape') closeScanModal(); });
 
 // 線グラフと判定は全銘柄を同時に取りに行く（順番に待つと7銘柄で数秒かかっていた）。
 // 取れた日足は10分間覚えておき、ウォッチリストを描き直すたびに取り直さない
@@ -4428,6 +4574,7 @@ function setupPickerSwipe(panel, scrim, closeFn){
 }
 setupPickerSwipe(document.getElementById('picker'), document.getElementById('scrim'), closePicker);
 setupPickerSwipe(document.getElementById('watchModal'), document.getElementById('watchScrim'), closeWatchModal);
+setupPickerSwipe(document.getElementById('scanModal'), document.getElementById('scanScrim'), closeScanModal);
 function renderPickList(results){
   const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
   const row = it => `<button class="row" data-s="${esc(it.symbol)}" data-n="${esc(it.name||it.symbol)}"><span class="n">${esc(it.name||it.symbol)}</span>${it.symbol===state.symbol?'<span class="cur">表示中</span>':''}<span class="s">${esc(it.symbol)}${it.exchange?' / '+esc(it.exchange):''}</span></button>`;
