@@ -1064,6 +1064,7 @@
   .heat-tile{display:flex; flex-direction:column; align-items:center; justify-content:center; padding:0; border-radius:3px; color:#fff; line-height:1.25; text-align:center;}
   .heat-tile b, .heat-tile span{max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 2px;}
   .heat-tile span{font-family:'JetBrains Mono', monospace; opacity:.92;}
+  .heat-logo{flex-shrink:0; box-sizing:border-box; padding:2px; border-radius:50%; background:#fff; object-fit:contain; margin-bottom:2px; pointer-events:none;}
   .heat-tile:hover, .heat-tile:focus-visible{outline:2px solid var(--ink); outline-offset:-2px;}
   .heat-map .empty{padding:14px 8px; font-size:12.5px; color:var(--ink-soft);}
   @media(max-width:640px){
@@ -4075,7 +4076,7 @@ async function loadHeat(market){
   const d = heatData[market] = {t: Date.now(), rows: old?.rows || [], loading: true, failed: 0};
   try{
     if(!_universe){
-      const r = await fetch('/universe.json?v=2');
+      const r = await fetch('/universe.json?v=3');
       if(!r.ok) throw new Error('universe');
       _universe = await r.json();
     }
@@ -4089,7 +4090,7 @@ async function loadHeat(market){
         Object.assign(got, (await r.json()).data);
       }catch(e){}
     }));
-    d.rows = items.map(([symbol, name, sector]) => ({symbol, name, sector: sector || 'その他', ...got[symbol]}))
+    d.rows = items.map(([symbol, name, sector, domain]) => ({symbol, name, domain, sector: sector || 'その他', ...got[symbol]}))
       .filter(x => x.marketCap > 0 && x.changePct != null);
     d.failed = items.length - d.rows.length;
   }catch(e){ d.failed = 1; }
@@ -4170,11 +4171,23 @@ function renderHeat(){
       const w = t.w - 1, h = t.h - 1;
       const size = Math.max(9, Math.min(18, Math.sqrt(w * h) / 8));
       const showName = w >= 34 && h >= 18, showPct = w >= 38 && h >= 32;
+      // ロゴ（会社の公式サイトのアイコン）：大きいマスは文字の上に、文字が入らない小さいマスはロゴだけ
+      let logo = Math.floor(Math.min(40, w * .5, h - size * 2.6 - 6));
+      if(logo < 14) logo = !showName && !showPct ? Math.floor(Math.min(22, w - 6, h - 6)) : 0;
+      const img = t.domain && logo >= 12
+        ? `<img class="heat-logo" src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(t.domain)}&sz=64" alt="" referrerpolicy="no-referrer" style="width:${logo}px;height:${logo}px">`
+        : '';
       html += `<button class="heat-tile" data-s="${esc(t.symbol)}" style="${box(t.x, t.y, w, h)};background:${heatColor(t.changePct)};font-size:${size.toFixed(1)}px"
-        aria-label="${esc(t.name)} 前日比${heatPct(t.changePct)}">${showName ? `<b>${esc(t.name)}</b>` : ''}${showPct ? `<span>${heatPct(t.changePct)}</span>` : ''}</button>`;
+        aria-label="${esc(t.name)} 前日比${heatPct(t.changePct)}">${img}${showName ? `<b>${esc(t.name)}</b>` : ''}${showPct ? `<span>${heatPct(t.changePct)}</span>` : ''}</button>`;
     }
   }
   map.innerHTML = html;
+  // アイコンが無い会社は 16px の代わりの絵が返るので、出さずに消す
+  map.querySelectorAll('.heat-logo').forEach(i => {
+    const check = () => { if(i.naturalWidth <= 16) i.remove(); };
+    i.onerror = () => i.remove();
+    if(i.complete) check(); else i.onload = check;
+  });
 
   const bySymbol = Object.fromEntries(rows.map(r => [r.symbol, r]));
   map.querySelectorAll('.heat-sector').forEach(b => b.onclick = () => setHeatSector(heatSector ? null : b.dataset.sector));
@@ -4227,7 +4240,7 @@ async function loadScan(market){
   const d = scanData[market] = {t: Date.now(), items: [], closes: {}, done: 0, loading: true, failed: 0};
   try{
     if(!_universe){
-      const r = await fetch('/universe.json?v=2');
+      const r = await fetch('/universe.json?v=3');
       if(!r.ok) throw new Error('universe');
       _universe = await r.json();
     }
