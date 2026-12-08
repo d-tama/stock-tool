@@ -354,6 +354,41 @@ app.get('/api/closes', async (req, res) => {
   }
 });
 
+// ヒートマップ用：複数銘柄の現在値・前日比・時価総額をまとめて返す
+app.get('/api/quotes', async (req, res) => {
+  const symbols = String(req.query.symbols || '').split(',').filter(Boolean);
+  if (!symbols.length || symbols.length > 100) return res.status(400).json({ error: 'symbols must be 1-100 items' });
+
+  const buildUrl = (crumb) =>
+    `https://query1.finance.yahoo.com/v7/finance/quote?symbols=${symbols.map(encodeURIComponent).join(',')}&crumb=${encodeURIComponent(crumb)}`;
+
+  try {
+    let { cookie, crumb } = await getCrumb();
+    let r = await fetchWithRetry(buildUrl(crumb), { headers: { ...YF_HEADERS, Cookie: cookie } });
+    if (r.status === 401) {
+      crumbCache = null;
+      ({ cookie, crumb } = await getCrumb());
+      r = await fetchWithRetry(buildUrl(crumb), { headers: { ...YF_HEADERS, Cookie: cookie } });
+    }
+    if (!r.ok) return res.status(r.status).json({ error: `Yahoo Finance HTTP ${r.status}` });
+    const json = await r.json();
+
+    const data = {};
+    for (const q of json?.quoteResponse?.result || []) {
+      data[q.symbol] = {
+        price: q.regularMarketPrice ?? null,
+        changePct: q.regularMarketChangePercent ?? null,
+        marketCap: q.marketCap ?? null,
+        time: q.regularMarketTime ? q.regularMarketTime * 1000 : null,
+      };
+    }
+    res.set('Cache-Control', 'public, max-age=0, s-maxage=120, stale-while-revalidate=60');
+    res.json({ data });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 if (require.main === module) {

@@ -1048,6 +1048,35 @@
   .scan-modal .wm-name em{font-style:normal; font-size:11px; color:var(--ink-soft); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
   .scan-retry{margin-left:8px;}
   @media(max-width:640px){ .picker.scan-modal{height:88vh;} }
+  /* ヒートマップ：色は前日比（両極2色＋中間は灰色）。文字は白で読める濃さにそろえる */
+  :root{ --heat-up:#1f6fb5; --heat-down:#c0392f; --heat-flat:#4a525e; }
+  :root[data-updown="jp"]{ --heat-up:#c0392f; --heat-down:#1f6fb5; }
+  .picker.heat-modal{top:4vh; width:min(1200px, calc(100vw - 24px)); height:92vh; max-height:92vh;}
+  .heat-info{display:flex; align-items:center; gap:12px; padding:8px 18px; font-size:11.5px; color:var(--ink-soft);}
+  .heat-info p{margin:0; flex:1; min-width:0; min-height:2.9em; display:flex; align-items:center;}
+  .heat-legend{display:flex; align-items:center; gap:6px; flex-shrink:0; font-family:'JetBrains Mono', monospace; font-size:10.5px;}
+  .heat-legend i{width:90px; height:8px; border-radius:4px; background:linear-gradient(90deg, var(--heat-down), var(--heat-flat), var(--heat-up));}
+  .picker .list.heat-wrap{flex:1; min-height:0; padding:0 10px 10px;}
+  .heat-map{position:relative; width:100%; height:100%;}
+  .heat-sector, .heat-tile{position:absolute; border:0; margin:0; font-family:'Zen Kaku Gothic New', sans-serif; cursor:pointer; overflow:hidden;}
+  .heat-sector{padding:0 4px; background:none; color:var(--ink-soft); font-size:11px; font-weight:700; text-align:left; white-space:nowrap; text-overflow:ellipsis; line-height:18px;}
+  .heat-sector:hover{color:var(--ink);}
+  .heat-tile{display:flex; flex-direction:column; align-items:center; justify-content:center; padding:0; border-radius:3px; color:#fff; line-height:1.25; text-align:center;}
+  .heat-tile b, .heat-tile span{max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 2px;}
+  .heat-tile span{font-family:'JetBrains Mono', monospace; opacity:.92;}
+  .heat-tile:hover, .heat-tile:focus-visible{outline:2px solid var(--ink); outline-offset:-2px;}
+  .heat-map .empty{padding:14px 8px; font-size:12.5px; color:var(--ink-soft);}
+  @media(max-width:640px){
+    .picker.heat-modal{top:auto; width:auto; height:92vh;}
+    .heat-map.has-data:not(.zoomed){height:1100px;}   /* 小さいマスも押せるよう、全体表示は縦に長くして送る */
+    /* ヘッダーは2段：1段目は銘柄名と切替、2段目は一覧を開くボタン（銘柄名を潰さないため） */
+    .topbar{flex-wrap:wrap; row-gap:8px;}
+    .topbar .top-actions{display:contents;}
+    .topbar .theme-toggle{order:1; margin-left:auto;}
+    .topbar::after{content:''; order:2; flex-basis:100%; height:0; margin-top:-8px;}
+    .topbar .scan-btn, .topbar .paper-link{order:3; flex:1; text-align:center;}
+    .topbar ~ .wrap .panel, .topbar ~ .wrap #comparePanel{scroll-margin-top:108px;}
+  }
   .wm-head{display:flex; align-items:center; gap:10px; padding:16px 18px 8px;}
   .wm-head h2{font-family:'Shippori Mincho', serif; font-size:16px; letter-spacing:.12em; margin:0; display:flex; align-items:center; gap:8px;}
   .wm-head h2 span{font-family:'JetBrains Mono', monospace; font-size:11px; letter-spacing:0; padding:0 7px; border-radius:8px; background:color-mix(in srgb, var(--ink) 8%, transparent);}
@@ -1496,6 +1525,7 @@
     <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
   </button>
   <div class="top-actions">
+    <button class="scan-btn" onclick="openHeatModal()" aria-haspopup="dialog">ヒートマップ</button>
     <button class="scan-btn" onclick="openScanModal()" aria-haspopup="dialog">注目銘柄</button>
     <a id="paperLink" class="paper-link" hidden>AI仮想売買</a>
     <button id="themeToggle" class="theme-toggle" onclick="toggleThemeAnimated(event)" aria-label="ダーク/ライト切替"></button>
@@ -1616,6 +1646,21 @@
   <div class="wm-sort" id="scanFilters"></div>
   <p class="scan-note" id="scanNote" aria-live="polite"></p>
   <div class="list" id="scanList"></div>
+</div>
+
+<div class="scrim" id="heatScrim" onclick="closeHeatModal()"></div>
+<div class="picker watch-modal heat-modal" id="heatModal" role="dialog" aria-modal="true" aria-labelledby="heatTitle">
+  <div class="grab"></div>
+  <div class="wm-head">
+    <h2 id="heatTitle">ヒートマップ</h2>
+    <button class="wm-close" onclick="closeHeatModal()" aria-label="閉じる">×</button>
+  </div>
+  <div class="wm-sort" id="heatFilters"></div>
+  <div class="heat-info">
+    <p id="heatNote" aria-live="polite"></p>
+    <div class="heat-legend" aria-label="色は前日比。マイナス3%以下からプラス3%以上まで"><span>-3%</span><i></i><span>+3%</span></div>
+  </div>
+  <div class="list heat-wrap" id="heatWrap"><div class="heat-map" id="heatMap"></div></div>
 </div>
 
 <script>
@@ -4000,6 +4045,156 @@ function quickVerdict(closes, maDays){
   return v;
 }
 
+// ---------- ヒートマップ（面積＝時価総額、色＝前日比、業種ごとにまとめる） ----------
+const heatData = {};   // 市場ごとの {t, rows, loading, failed}
+let heatMarket = 'jp', heatSector = null, heatOpen = false, _heatReturn = null;
+
+function openHeatModal(){
+  _heatReturn = document.activeElement;
+  heatOpen = true;
+  document.getElementById('heatScrim').classList.add('open');
+  document.getElementById('heatModal').classList.add('open');
+  loadHeat(heatMarket);
+  renderHeat();
+  setTimeout(() => document.querySelector('#heatFilters .pill.active')?.focus(), 60);
+}
+function closeHeatModal(){
+  if(!heatOpen) return;
+  heatOpen = false;
+  document.getElementById('heatScrim').classList.remove('open');
+  document.getElementById('heatModal').classList.remove('open');
+  if(_heatReturn && _heatReturn.focus) _heatReturn.focus();
+}
+function setHeatMarket(k){ heatMarket = k; heatSector = null; document.getElementById('heatWrap').scrollTop = 0; loadHeat(k); renderHeat(); }
+function setHeatSector(s){ heatSector = s; document.getElementById('heatWrap').scrollTop = 0; renderHeat(); }
+
+// 取れた値は2分使い回す
+async function loadHeat(market){
+  const old = heatData[market];
+  if(old && (old.loading || (!old.failed && Date.now() - old.t < 120000))) return;
+  const d = heatData[market] = {t: Date.now(), rows: old?.rows || [], loading: true, failed: 0};
+  try{
+    if(!_universe){
+      const r = await fetch('/universe.json');
+      if(!r.ok) throw new Error('universe');
+      _universe = await r.json();
+    }
+    const items = _universe[market], chunks = [];
+    for(let i = 0; i < items.length; i += 100) chunks.push(items.slice(i, i + 100));
+    const got = {};
+    await Promise.all(chunks.map(async c => {
+      try{
+        const r = await fetch('/api/quotes?symbols=' + c.map(x => encodeURIComponent(x[0])).join(','));
+        if(!r.ok) throw new Error('HTTP ' + r.status);
+        Object.assign(got, (await r.json()).data);
+      }catch(e){}
+    }));
+    d.rows = items.map(([symbol, name, sector]) => ({symbol, name, sector: sector || 'その他', ...got[symbol]}))
+      .filter(x => x.marketCap > 0 && x.changePct != null);
+    d.failed = items.length - d.rows.length;
+  }catch(e){ d.failed = 1; }
+  d.loading = false;
+  d.t = Date.now();
+  if(heatOpen && heatMarket === market) renderHeat();
+}
+
+// 長方形を値の大きさに比例して、なるべく正方形に近いマスに分ける（squarified treemap）
+function squarify(items, x, y, w, h){
+  const out = [];
+  const total = items.reduce((a, i) => a + i.value, 0);
+  if(!total || w <= 0 || h <= 0) return out;
+  const rest = items.map(i => ({...i, area: i.value / total * w * h})).sort((a, b) => b.area - a.area);
+  while(rest.length){
+    const side = Math.min(w, h);
+    const worst = row => {
+      const s = row.reduce((a, i) => a + i.area, 0);
+      return Math.max(side * side * row[0].area / (s * s), s * s / (side * side * row[row.length - 1].area));
+    };
+    const row = [rest.shift()];
+    while(rest.length && worst([...row, rest[0]]) <= worst(row)) row.push(rest.shift());
+    const thick = row.reduce((a, i) => a + i.area, 0) / side;
+    let off = 0;
+    for(const i of row){
+      const len = i.area / thick;
+      out.push(w >= h ? {...i, x, y: y + off, w: thick, h: len} : {...i, x: x + off, y, w: len, h: thick});
+      off += len;
+    }
+    if(w >= h){ x += thick; w -= thick; } else { y += thick; h -= thick; }
+  }
+  return out;
+}
+
+function heatColor(pct){
+  const k = Math.round(Math.min(1, Math.abs(pct) / 3) * 100);
+  return `color-mix(in srgb, var(${pct >= 0 ? '--heat-up' : '--heat-down'}) ${k}%, var(--heat-flat))`;
+}
+const heatPct = p => (p >= 0 ? '+' : '') + p.toFixed(2) + '%';
+
+function heatDefaultNote(d){
+  if(!d || d.loading) return '読み込んでいます…';
+  if(!d.rows.length) return '取得できませんでした<button class="pill scan-retry" onclick="loadHeat(heatMarket);renderHeat()">もう一度</button>';
+  const last = new Date(Math.max(...d.rows.map(r => r.time || 0)));
+  const when = last.toLocaleString('ja-JP', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'});
+  const up = d.rows.filter(r => r.changePct > 0).length, down = d.rows.filter(r => r.changePct < 0).length;
+  return `${when} 時点 ・ 値上がり${up}／値下がり${down}${d.failed ? ` ・ ${d.failed}銘柄は取得できず` : ''} ・ 大きさは時価総額`;
+}
+
+function renderHeat(){
+  const d = heatData[heatMarket];
+  const filters = document.getElementById('heatFilters');
+  filters.innerHTML = SCAN_MARKETS.map(([k, l]) =>
+      `<button class="pill ${k===heatMarket?'active':''}" aria-pressed="${k===heatMarket}" onclick="setHeatMarket('${k}')">${l}</button>`).join('')
+    + (heatSector ? `<span class="scan-sep"></span><button class="pill" onclick="setHeatSector(null)">← 全体へ（${heatSector}）</button>` : '');
+  const note = document.getElementById('heatNote');
+  note.innerHTML = heatDefaultNote(d);
+
+  const map = document.getElementById('heatMap');
+  const rows = (d?.rows || []).filter(r => !heatSector || r.sector === heatSector);
+  map.classList.toggle('has-data', !!rows.length);
+  map.classList.toggle('zoomed', !!heatSector);
+  map.innerHTML = '';
+  if(!rows.length) return;
+
+  const sectors = {};
+  rows.forEach(r => (sectors[r.sector] ||= []).push(r));
+  const blocks = squarify(Object.entries(sectors).map(([name, list]) =>
+    ({name, list, value: list.reduce((a, r) => a + r.marketCap, 0)})), 0, 0, map.clientWidth, map.clientHeight);
+
+  const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+  const box = (x, y, w, h) => `left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;width:${Math.max(0, w).toFixed(1)}px;height:${Math.max(0, h).toFixed(1)}px`;
+  let html = '';
+  for(const b of blocks){
+    const head = b.h > 44 && b.w > 40 ? 18 : 0;
+    if(head) html += `<button class="heat-sector" data-sector="${esc(b.name)}" style="${box(b.x, b.y, b.w, head)}" title="${esc(b.name)}だけを大きく表示">${esc(b.name)}${heatSector ? '' : ' ›'}</button>`;
+    for(const t of squarify(b.list.map(r => ({...r, value: r.marketCap})), b.x, b.y + head, b.w - 2, b.h - head - 2)){
+      const w = t.w - 1, h = t.h - 1;
+      const size = Math.max(9, Math.min(18, Math.sqrt(w * h) / 8));
+      const showName = w >= 34 && h >= 18, showPct = w >= 38 && h >= 32;
+      html += `<button class="heat-tile" data-s="${esc(t.symbol)}" style="${box(t.x, t.y, w, h)};background:${heatColor(t.changePct)};font-size:${size.toFixed(1)}px"
+        aria-label="${esc(t.name)} 前日比${heatPct(t.changePct)}">${showName ? `<b>${esc(t.name)}</b>` : ''}${showPct ? `<span>${heatPct(t.changePct)}</span>` : ''}</button>`;
+    }
+  }
+  map.innerHTML = html;
+
+  const bySymbol = Object.fromEntries(rows.map(r => [r.symbol, r]));
+  map.querySelectorAll('.heat-sector').forEach(b => b.onclick = () => setHeatSector(heatSector ? null : b.dataset.sector));
+  map.querySelectorAll('.heat-tile').forEach(b => {
+    const r = bySymbol[b.dataset.s];
+    // 指した銘柄の内容は上の行に出す（マスに重ねない）
+    b.onpointerenter = b.onfocus = () => {
+      note.innerHTML = `<span><b>${esc(r.name)}</b> ${esc(r.symbol)} ・ ${fmtPrice(r.price)} ・ <b class="${r.changePct >= 0 ? 'up' : 'down'}">${heatPct(r.changePct)}</b> ・ 時価総額 ${fmtMarketCap(r.marketCap, heatMarket === 'jp' ? 'JPY' : 'USD')}</span>`;
+    };
+    b.onpointerleave = b.onblur = () => { note.innerHTML = heatDefaultNote(d); };
+    b.onclick = () => {
+      closeHeatModal();
+      if(r.symbol !== state.symbol) setSymbol(r.symbol, r.name);
+      scrollTo({top: 0});
+    };
+  });
+}
+new ResizeObserver(() => { if(heatOpen) renderHeat(); }).observe(document.getElementById('heatWrap'));
+document.addEventListener('keydown', e => { if(e.key === 'Escape') closeHeatModal(); });
+
 // ---------- 注目銘柄の一覧（決まった銘柄を一括で判定して、当てはまるものだけ並べる） ----------
 const SCAN_MARKETS = [['jp', '日経225'], ['us', '米国の主要株']];
 const SCAN_KINDS = [['buy', '注目'], ['sell', '過熱注意']];
@@ -4575,6 +4770,7 @@ function setupPickerSwipe(panel, scrim, closeFn){
 setupPickerSwipe(document.getElementById('picker'), document.getElementById('scrim'), closePicker);
 setupPickerSwipe(document.getElementById('watchModal'), document.getElementById('watchScrim'), closeWatchModal);
 setupPickerSwipe(document.getElementById('scanModal'), document.getElementById('scanScrim'), closeScanModal);
+setupPickerSwipe(document.getElementById('heatModal'), document.getElementById('heatScrim'), closeHeatModal);
 function renderPickList(results){
   const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
   const row = it => `<button class="row" data-s="${esc(it.symbol)}" data-n="${esc(it.name||it.symbol)}"><span class="n">${esc(it.name||it.symbol)}</span>${it.symbol===state.symbol?'<span class="cur">表示中</span>':''}<span class="s">${esc(it.symbol)}${it.exchange?' / '+esc(it.exchange):''}</span></button>`;
