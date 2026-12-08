@@ -1047,6 +1047,14 @@
   .scan-modal .wm-sort .pill{white-space:nowrap; flex-shrink:0;}
   .scan-modal .wm-name em{font-style:normal; font-size:11px; color:var(--ink-soft); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
   .scan-retry{margin-left:8px;}
+  .scan-modal .wm-sort.scan-subs{padding-top:8px;}
+  .scan-modal #scanFilters{border-bottom:0; padding-bottom:0;}
+  .scan-item{display:flex; align-items:center; gap:4px;}
+  .scan-item .wm-row{flex:1; min-width:0;}
+  .scan-star{flex-shrink:0; width:36px; height:36px; border:0; border-radius:50%; background:none; color:var(--ink-soft); font-size:18px; line-height:1; cursor:pointer;}
+  .scan-star:hover{background:color-mix(in srgb, var(--ink) 7%, transparent);}
+  .scan-star.on{color:var(--gold);}
+  .heat-modal .wm-sort .pill{white-space:nowrap; flex-shrink:0;}
   @media(max-width:640px){ .picker.scan-modal{height:88vh;} }
   /* ヒートマップ：色は前日比（両極2色＋中間は灰色）。文字は白で読める濃さにそろえる */
   :root{ --heat-up:#1f6fb5; --heat-down:#c0392f; --heat-flat:#4a525e; }
@@ -1069,6 +1077,7 @@
   .heat-map .empty{padding:14px 8px; font-size:12.5px; color:var(--ink-soft);}
   @media(max-width:640px){
     .picker.heat-modal{top:auto; width:auto; height:92vh;}
+    .heat-modal .wm-sort .pill{padding:4px 10px;}
     .heat-map.has-data:not(.zoomed){height:1100px;}   /* 小さいマスも押せるよう、全体表示は縦に長くして送る */
     .heat-map.has-data.many:not(.zoomed){height:2000px;}
     /* ヘッダーは2段：1段目は銘柄名と切替、2段目は一覧を開くボタン（銘柄名を潰さないため） */
@@ -1647,6 +1656,7 @@
     <button class="wm-close" onclick="closeScanModal()" aria-label="閉じる">×</button>
   </div>
   <div class="wm-sort" id="scanFilters"></div>
+  <div class="wm-sort scan-subs" id="scanSubs" role="group" aria-label="理由で絞る"></div>
   <p class="scan-note" id="scanNote" aria-live="polite"></p>
   <div class="list" id="scanList"></div>
 </div>
@@ -4044,12 +4054,18 @@ function quickVerdict(closes, maDays){
   const names = {buy: ['上昇トレンド', 'RSI売られ過ぎ', 'バンド下抜け', '上昇モメンタム', '長期線より下'],
                  sell: ['下降トレンド', 'RSI買われ過ぎ', 'バンド上抜け', '下降モメンタム', '長期線より上']}[v.cls];
   v.score = score;
+  v.trend = [0, 3].some(i => cls[i] === v.cls);
+  v.level = [1, 2, 4].some(i => cls[i] === v.cls);
   v.reasons = names ? names.filter((_, i) => cls[i] === v.cls) : [];
   return v;
 }
 
 // ---------- ヒートマップ（面積＝時価総額、色＝前日比、業種ごとにまとめる） ----------
 const heatData = {};   // 市場ごとの {t, rows, loading, failed}
+// 期間ごとの [表示名, さかのぼる営業日数, 色がいちばん濃くなる騰落率]
+const HEAT_PERIODS = {d: ['前日比', 0, 3], w: ['1週間', 5, 7], m: ['1か月', 21, 15]};
+const heatCloses = {};   // 市場ごとの {t, closes, loading, failed}
+let heatPeriod = 'd';
 let heatMarket = 'jp', heatSector = null, heatOpen = false, _heatReturn = null;
 
 function openHeatModal(){
@@ -4058,6 +4074,7 @@ function openHeatModal(){
   document.getElementById('heatScrim').classList.add('open');
   document.getElementById('heatModal').classList.add('open');
   loadHeat(heatMarket);
+  if(heatPeriod !== 'd') loadHeatCloses(heatMarket);
   renderHeat();
   setTimeout(() => document.querySelector('#heatFilters .pill.active')?.focus(), 60);
 }
@@ -4068,7 +4085,51 @@ function closeHeatModal(){
   document.getElementById('heatModal').classList.remove('open');
   if(_heatReturn && _heatReturn.focus) _heatReturn.focus();
 }
-function setHeatMarket(k){ heatMarket = k; heatSector = null; document.getElementById('heatWrap').scrollTop = 0; loadHeat(k); renderHeat(); }
+function setHeatMarket(k){ heatMarket = k; heatSector = null; document.getElementById('heatWrap').scrollTop = 0; loadHeat(k); if(heatPeriod !== 'd') loadHeatCloses(k); renderHeat(); }
+function setHeatPeriod(k){ heatPeriod = k; if(k !== 'd') loadHeatCloses(heatMarket); renderHeat(); }
+
+// 1週間・1か月は日足の終値が要るので、選ばれたときだけ取りに行く（10分使い回す）
+async function loadHeatCloses(market){
+  const old = heatCloses[market];
+  if(old && (old.loading || (!old.failed && Date.now() - old.t < 600000))) return;
+  const d = heatCloses[market] = {t: Date.now(), closes: old?.closes || {}, loading: true, failed: false};
+  try{
+    if(!_universe){
+      const r = await fetch('/universe.json?v=4');
+      if(!r.ok) throw new Error('universe');
+      _universe = await r.json();
+    }
+    const syms = _universe[market].map(x => x[0]), chunks = [];
+    for(let i = 0; i < syms.length; i += 20) chunks.push(syms.slice(i, i + 20));
+    const worker = async () => {
+      while(chunks.length){
+        const c = chunks.shift();
+        try{
+          const r = await fetch('/api/closes?range=3mo&symbols=' + c.map(encodeURIComponent).join(','));
+          if(!r.ok) throw new Error('HTTP ' + r.status);
+          Object.assign(d.closes, (await r.json()).data);
+        }catch(e){ d.failed = true; }
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+  }catch(e){ d.failed = true; }
+  d.loading = false;
+  d.t = Date.now();
+  if(heatOpen && heatMarket === market) renderHeat();
+}
+
+// いま選んでいる期間の騰落率を pct に入れた行（取れない銘柄は外す）
+function heatRows(){
+  const rows = heatData[heatMarket]?.rows || [];
+  const back = HEAT_PERIODS[heatPeriod][1];
+  if(!back) return rows.map(r => ({...r, pct: r.changePct}));
+  const c = heatCloses[heatMarket];
+  if(!c || c.loading) return [];
+  return rows.flatMap(r => {
+    const a = c.closes[r.symbol];
+    return a && a.length > back ? [{...r, pct: (a[a.length - 1] / a[a.length - 1 - back] - 1) * 100}] : [];
+  });
+}
 function setHeatSector(s){ heatSector = s; document.getElementById('heatWrap').scrollTop = 0; renderHeat(); }
 
 // 取れた値は2分使い回す
@@ -4128,7 +4189,7 @@ function squarify(items, x, y, w, h){
 }
 
 function heatColor(pct){
-  const k = Math.round(Math.min(1, Math.abs(pct) / 3) * 100);
+  const k = Math.round(Math.min(1, Math.abs(pct) / HEAT_PERIODS[heatPeriod][2]) * 100);
   return `color-mix(in srgb, var(${pct >= 0 ? '--heat-up' : '--heat-down'}) ${k}%, var(--heat-flat))`;
 }
 const heatPct = p => (p >= 0 ? '+' : '') + p.toFixed(2) + '%';
@@ -4138,8 +4199,14 @@ function heatDefaultNote(d){
   if(!d.rows.length) return '取得できませんでした<button class="pill scan-retry" onclick="loadHeat(heatMarket);renderHeat()">もう一度</button>';
   const last = new Date(Math.max(...d.rows.map(r => r.time || 0)));
   const when = last.toLocaleString('ja-JP', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'});
-  const up = d.rows.filter(r => r.changePct > 0).length, down = d.rows.filter(r => r.changePct < 0).length;
-  return `${when} 時点 ・ 値上がり${up}／値下がり${down}${d.failed ? ` ・ ${d.failed}銘柄は取得できず` : ''} ・ 大きさは時価総額`;
+  const rows = heatRows();
+  if(!rows.length){
+    return heatCloses[heatMarket]?.loading ? '読み込んでいます…'
+      : '取得できませんでした<button class="pill scan-retry" onclick="loadHeatCloses(heatMarket);renderHeat()">もう一度</button>';
+  }
+  const up = rows.filter(r => r.pct > 0).length, down = rows.filter(r => r.pct < 0).length;
+  const lost = d.rows.length + d.failed - rows.length;
+  return `${when} 時点 ・ 値上がり${up}／値下がり${down}${lost ? ` ・ ${lost}銘柄は取得できず` : ''} ・ 大きさは時価総額`;
 }
 
 function renderHeat(){
@@ -4147,12 +4214,19 @@ function renderHeat(){
   const filters = document.getElementById('heatFilters');
   filters.innerHTML = SCAN_MARKETS.map(([k, l]) =>
       `<button class="pill ${k===heatMarket?'active':''}" aria-pressed="${k===heatMarket}" onclick="setHeatMarket('${k}')">${l}</button>`).join('')
+    + '<span class="scan-sep"></span>' + Object.entries(HEAT_PERIODS).map(([k, p]) =>
+      `<button class="pill ${k===heatPeriod?'active':''}" aria-pressed="${k===heatPeriod}" onclick="setHeatPeriod('${k}')">${p[0]}</button>`).join('')
     + (heatSector ? `<span class="scan-sep"></span><button class="pill" onclick="setHeatSector(null)">← 全体へ（${heatSector}）</button>` : '');
   const note = document.getElementById('heatNote');
   note.innerHTML = heatDefaultNote(d);
+  const [periodName, , scale] = HEAT_PERIODS[heatPeriod];
+  const legend = document.querySelector('.heat-legend');
+  legend.firstElementChild.textContent = `-${scale}%`;
+  legend.lastElementChild.textContent = `+${scale}%`;
+  legend.setAttribute('aria-label', `色は${periodName}。マイナス${scale}%以下からプラス${scale}%以上まで`);
 
   const map = document.getElementById('heatMap');
-  const rows = (d?.rows || []).filter(r => !heatSector || r.sector === heatSector);
+  const rows = heatRows().filter(r => !heatSector || r.sector === heatSector);
   map.classList.toggle('has-data', !!rows.length);
   map.classList.toggle('zoomed', !!heatSector);
   map.classList.toggle('many', rows.length > 300);
@@ -4180,8 +4254,8 @@ function renderHeat(){
       const img = t.domain && logo >= 12
         ? `<img class="heat-logo" src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(t.domain)}&sz=64" alt="" referrerpolicy="no-referrer" style="width:${logo}px;height:${logo}px">`
         : '';
-      html += `<button class="heat-tile" data-s="${esc(t.symbol)}" style="${box(t.x, t.y, w, h)};background:${heatColor(t.changePct)};font-size:${size.toFixed(1)}px"
-        aria-label="${esc(t.name)} 前日比${heatPct(t.changePct)}">${img}${showName ? `<b>${esc(heatMarket === 'us' ? t.symbol : t.name)}</b>` : ''}${showPct ? `<span>${heatPct(t.changePct)}</span>` : ''}</button>`;
+      html += `<button class="heat-tile" data-s="${esc(t.symbol)}" style="${box(t.x, t.y, w, h)};background:${heatColor(t.pct)};font-size:${size.toFixed(1)}px"
+        aria-label="${esc(t.name)} ${periodName}${heatPct(t.pct)}">${img}${showName ? `<b>${esc(heatMarket === 'us' ? t.symbol : t.name)}</b>` : ''}${showPct ? `<span>${heatPct(t.pct)}</span>` : ''}</button>`;
     }
   }
   map.innerHTML = html;
@@ -4198,7 +4272,7 @@ function renderHeat(){
     const r = bySymbol[b.dataset.s];
     // 指した銘柄の内容は上の行に出す（マスに重ねない）
     b.onpointerenter = b.onfocus = () => {
-      note.innerHTML = `<span><b>${esc(r.name)}</b> ${esc(r.symbol)} ・ ${fmtPrice(r.price)} ・ <b class="${r.changePct >= 0 ? 'up' : 'down'}">${heatPct(r.changePct)}</b> ・ 時価総額 ${fmtMarketCap(r.marketCap, heatMarket === 'jp' ? 'JPY' : 'USD')}</span>`;
+      note.innerHTML = `<span><b>${esc(r.name)}</b> ${esc(r.symbol)} ・ ${fmtPrice(r.price)} ・ ${periodName} <b class="${r.pct >= 0 ? 'up' : 'down'}">${heatPct(r.pct)}</b> ・ 時価総額 ${fmtMarketCap(r.marketCap, heatMarket === 'jp' ? 'JPY' : 'USD')}</span>`;
     };
     b.onpointerleave = b.onblur = () => { note.innerHTML = heatDefaultNote(d); };
     b.onclick = () => {
@@ -4215,6 +4289,9 @@ document.addEventListener('keydown', e => { if(e.key === 'Escape') closeHeatModa
 const SCAN_MARKETS = [['jp', '日経225'], ['us', 'S&P500']];
 const SCAN_KINDS = [['buy', '注目'], ['sell', '過熱注意']];
 const scanData = {};   // 市場ごとの {t, items, closes, done, loading, failed}
+const SCAN_SUBS = {buy: [['all', 'すべて'], ['trend', '上昇の勢い'], ['level', '割安・下げすぎ']],
+                   sell: [['all', 'すべて'], ['level', '過熱・割高'], ['trend', '下降の勢い']]};
+let scanSub = 'all';
 let scanMarket = 'jp', scanKind = 'buy', scanOpen = false, _scanReturn = null, _universe = null;
 
 function openScanModal(){
@@ -4234,7 +4311,8 @@ function closeScanModal(){
   if(_scanReturn && _scanReturn.focus) _scanReturn.focus();
 }
 function setScanMarket(k){ scanMarket = k; document.getElementById('scanList').scrollTop = 0; loadScan(k); renderScan(); }
-function setScanKind(k){ scanKind = k; document.getElementById('scanList').scrollTop = 0; renderScan(); }
+function setScanSub(k){ scanSub = k; document.getElementById('scanList').scrollTop = 0; renderScan(); }
+function setScanKind(k){ scanKind = k; scanSub = 'all'; document.getElementById('scanList').scrollTop = 0; renderScan(); }
 
 // 20銘柄ずつ取りに行き、届いた分から表に出す。取れた結果は10分使い回す
 async function loadScan(market){
@@ -4280,12 +4358,16 @@ function renderScan(){
   filters.innerHTML = SCAN_MARKETS.map(pill('setScanMarket', scanMarket)).join('')
     + '<span class="scan-sep"></span>' + SCAN_KINDS.map(pill('setScanKind', scanKind)).join('');
   if(focused) filters.querySelector(`[data-k="${focused}"]`)?.focus();
+  const subs = document.getElementById('scanSubs');
+  const subFocused = subs.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  subs.innerHTML = SCAN_SUBS[scanKind].map(pill('setScanSub', scanSub)).join('');
+  if(subFocused) subs.querySelector(`[data-k="${subFocused}"]`)?.focus();
 
   const rows = [];
   (d?.items || []).forEach(([symbol, name]) => {
     const closes = d.closes[symbol];
     const v = closes && quickVerdict(closes, state.maDays);
-    if(!v || v.cls !== scanKind) return;
+    if(!v || v.cls !== scanKind || (scanSub !== 'all' && !v[scanSub])) return;
     const n = closes.length - 1;
     rows.push({symbol, name, v, closes, price: closes[n], chg: (closes[n] / closes[n-1] - 1) * 100});
   });
@@ -4312,15 +4394,28 @@ function renderScan(){
   const top = list.scrollTop;
   const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
   list.innerHTML = rows.length ? rows.map(w => `
-    <button class="wm-row" data-s="${esc(w.symbol)}" data-n="${esc(w.name)}">
+    <div class="scan-item"><button class="wm-row" data-s="${esc(w.symbol)}" data-n="${esc(w.name)}">
       <span class="wm-name"><b>${esc(w.name)}</b><small>${esc(w.symbol)}</small><em>${w.v.reasons.join('・')}</em></span>
       <svg class="wm-spark" viewBox="0 0 120 36" preserveAspectRatio="none" aria-hidden="true">${sparklineInner('scf-' + cssSafe(w.symbol), w.closes.slice(-60))}</svg>
       <span class="wm-price">${fmtPrice(w.price)}</span>
       <span class="wm-chg ${w.chg >= 0 ? 'up' : 'down'}">${(w.chg>=0?'+':'') + w.chg.toFixed(2)}%</span>
       <span class="watch-verdict ${w.v.cls}">${w.v.text}</span>
-    </button>`).join('')
+    </button><button class="scan-star ${isWatched(w.symbol)?'on':''}" data-s="${esc(w.symbol)}" data-n="${esc(w.name)}" aria-pressed="${isWatched(w.symbol)}" aria-label="${esc(w.name)}をウォッチリストに登録" title="ウォッチリストに登録">${isWatched(w.symbol)?'★':'☆'}</button></div>`).join('')
     : `<div class="empty">${!d || d.loading ? '' : `いま「${label}」の銘柄はありません`}</div>`;
   list.scrollTop = top;
+  list.querySelectorAll('.scan-star').forEach(b => b.onclick = () => {
+    const symbol = b.dataset.s, adding = !isWatched(symbol);
+    if(adding) watchlist.push({symbol, name: b.dataset.n});
+    else watchlist = watchlist.filter(x => x.symbol !== symbol);
+    saveWatchlist();
+    renderWatchlist();
+    const main = document.querySelector('.watch-btn');
+    if(main && symbol === state.symbol){ main.classList.toggle('active', adding); main.textContent = adding ? '★ ウォッチ中' : '☆ ウォッチ'; }
+    b.classList.toggle('on', adding);
+    b.textContent = adding ? '★' : '☆';
+    b.setAttribute('aria-pressed', adding);
+    toast(adding ? 'ウォッチリストに追加しました' : 'ウォッチリストから外しました');
+  });
   list.querySelectorAll('.wm-row').forEach(b => b.onclick = () => {
     closeScanModal();
     if(b.dataset.s !== state.symbol) setSymbol(b.dataset.s, b.dataset.n);
@@ -4554,7 +4649,7 @@ const OPT_HELP = {
   proj:   ['予測シナリオ', '過去の値動きの大きさから、この先の値段が収まりやすい範囲を帯で表示します。上がる・下がるの予想ではなく、統計的な目安です。日足（期間1か月〜1年）のときだけ使えます。'],
   ma:     ['移動平均線の日数', '移動平均線は、過去○日の終値の平均を結んだ線です。3つの数字は短期・中期・長期の日数。\n25/75/200：日本でよく使われる標準。数か月〜年単位の流れを見る向き。\n20/50/200：米国株でよく使われる組み合わせ。\n5/25/75：日数が短く、数日〜数週間の短期売買向き。'],
   bars:   ['表示する本数', 'チャートに何本分（何日・何週分など）を出すかを自分で決めます。上の期間ボタン（1か月・1年など）の代わりに使います。'],
-  updown: ['値上がりを赤で表示', '日本の証券アプリと同じく、値上がりを赤・値下がりを緑で表します。OFFにすると海外式（値上がりが緑・値下がりが赤）になります。'],
+  updown: ['値上がりを赤で表示', '日本の証券アプリと同じく、値上がりを赤・値下がりを青で表します。OFFにすると海外式（値上がりが青緑・値下がりが赤）になります。'],
 };
 const _optHelpOpen = new Set();
 const optName = k => `<span class="opt-name"><span class="opt-txt">${OPT_HELP[k][0]}</span><button type="button" class="opt-help" data-help="${k}" aria-expanded="${_optHelpOpen.has(k)}" aria-controls="optd-${k}" aria-label="${OPT_HELP[k][0]}の説明" onclick="toggleOptHelp('${k}')">?</button></span>`;
@@ -4787,6 +4882,21 @@ setupPickerSwipe(document.getElementById('picker'), document.getElementById('scr
 setupPickerSwipe(document.getElementById('watchModal'), document.getElementById('watchScrim'), closeWatchModal);
 setupPickerSwipe(document.getElementById('scanModal'), document.getElementById('scanScrim'), closeScanModal);
 setupPickerSwipe(document.getElementById('heatModal'), document.getElementById('heatScrim'), closeHeatModal);
+// 開いたら履歴を1つ足し、「戻る」はそれを消して窓を閉じる。ボタンなどで閉じたときは足した分を自分で戻す
+(() => {
+  const panels = ['picker', 'watchModal', 'scanModal', 'heatModal'].map(id => document.getElementById(id));
+  const anyOpen = () => panels.some(p => p.classList.contains('open'));
+  let pushed = false;
+  const mo = new MutationObserver(() => {
+    if(anyOpen() && !pushed){ pushed = true; history.pushState({modal: true}, ''); }
+    else if(!anyOpen() && pushed){ pushed = false; history.back(); }
+  });
+  panels.forEach(p => mo.observe(p, {attributes: true, attributeFilter: ['class']}));
+  addEventListener('popstate', () => {
+    if(pushed && anyOpen()){ pushed = false; closePicker(); closeWatchModal(); closeScanModal(); closeHeatModal(); }
+    updateURL(); // 窓の中で銘柄を選んだ場合に、住所を今の銘柄に合わせ直す
+  });
+})();
 function renderPickList(results){
   const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
   const row = it => `<button class="row" data-s="${esc(it.symbol)}" data-n="${esc(it.name||it.symbol)}"><span class="n">${esc(it.name||it.symbol)}</span>${it.symbol===state.symbol?'<span class="cur">表示中</span>':''}<span class="s">${esc(it.symbol)}${it.exchange?' / '+esc(it.exchange):''}</span></button>`;
@@ -5215,10 +5325,10 @@ function render(){
   let macdNote, macdTag, macdTagClass;
   if(curMACD!=null && curSignal!=null){
     if(curMACD > curSignal && curMACD > 0){
-      macdNote = 'MACDがシグナルを上回り、ゼロライン above（上昇モメンタム）';
+      macdNote = 'MACDがシグナルを上回り、ゼロラインより上（上昇モメンタム）';
       macdTag='上昇モメンタム'; macdTagClass='buy';
     } else if(curMACD < curSignal && curMACD < 0){
-      macdNote = 'MACDがシグナルを下回り、ゼロライン below（下降モメンタム）';
+      macdNote = 'MACDがシグナルを下回り、ゼロラインより下（下降モメンタム）';
       macdTag='下降モメンタム'; macdTagClass='sell';
     } else if(curMACD > curSignal){
       macdNote = 'MACDがシグナルを上回る（モメンタム改善中）';
@@ -5268,14 +5378,28 @@ function render(){
   const score = buyCount - sellCount;
 
   let stampText, stampColor, verdictText, verdictDetail;
+  // 指標は「勢い」（移動平均線・MACD）と「水準」（RSI・バンド・長期線との距離）に分かれる。説明は当てはまった側に合わせる
+  const hit = cls => ({trend: [0, 3].some(i => indicators[i].tagClass === cls), level: [1, 2, 4].some(i => indicators[i].tagClass === cls)});
   if(score >= 2){
     stampText = '注目'; stampColor='var(--indigo)';
-    verdictText = `5つの指標中 ${buyCount}個が「割安・売られ過ぎ」側を示しています`;
-    verdictDetail = '一般的なテクニカル分析の考え方では、こうした局面は「買いを検討する人が増えやすい」とされる水準です。ただし価格がさらに下がる可能性も常にあります。';
+    const h = hit('buy');
+    const side = h.trend && h.level ? '上昇の勢い・割安' : h.trend ? '上昇の勢い' : '割安・売られ過ぎ';
+    verdictText = `5つの指標中 ${buyCount}個が「${side}」側を示しています`;
+    verdictDetail = h.trend && h.level
+      ? '長めの目安では低い位置にありながら、勢いが上向いている状態です。戻り始めと見る人もいますが、再び下がる可能性も常にあります。'
+      : h.trend
+      ? '上昇の流れが続いている状態です。流れに乗る考え方では注目されやすい一方、すでに上がった後なので反落する可能性も常にあります。割安という意味ではありません。'
+      : '一般的なテクニカル分析の考え方では、こうした局面は「買いを検討する人が増えやすい」とされる水準です。ただし価格がさらに下がる可能性も常にあります。';
   } else if(score <= -2){
     stampText = '過熱注意'; stampColor='var(--vermillion)';
-    verdictText = `5つの指標中 ${sellCount}個が「過熱・割高」側を示しています`;
-    verdictDetail = '一般的なテクニカル分析の考え方では、こうした局面は「短期的な反落リスクに注意が向きやすい」とされる水準です。ただし上昇トレンドが続く可能性も常にあります。';
+    const h = hit('sell');
+    const side = h.trend && h.level ? '過熱・下降の勢い' : h.trend ? '下降の勢い' : '過熱・割高';
+    verdictText = `5つの指標中 ${sellCount}個が「${side}」側を示しています`;
+    verdictDetail = h.trend && h.level
+      ? '高めの水準にありながら、勢いが下向いている状態です。下げが続く可能性に注意が向きやすい一方、持ち直すこともあります。'
+      : h.trend
+      ? '下降の流れが続いている状態です。下げ止まりを確かめたい局面と見られやすい一方、反発することもあります。過熱という意味ではありません。'
+      : '一般的なテクニカル分析の考え方では、こうした局面は「短期的な反落リスクに注意が向きやすい」とされる水準です。ただし上昇トレンドが続く可能性も常にあります。';
   } else {
     const _dark = document.documentElement.dataset.theme === 'dark';
     stampText = '様子見'; stampColor = _dark ? '#7AAFCE' : 'var(--ink-soft)';

@@ -336,7 +336,7 @@ app.get('/api/closes', async (req, res) => {
   if (!symbols.length || symbols.length > 20) return res.status(400).json({ error: 'symbols must be 1-20 items' });
 
   try {
-    const url = `https://query1.finance.yahoo.com/v8/finance/spark?symbols=${symbols.map(encodeURIComponent).join(',')}&range=2y&interval=1d`;
+    const url = `https://query1.finance.yahoo.com/v8/finance/spark?symbols=${symbols.map(encodeURIComponent).join(',')}&range=${req.query.range === '3mo' ? '3mo' : '2y'}&interval=1d`;
     const r = await fetchWithRetry(url, { headers: YF_HEADERS });
     if (!r.ok) return res.status(r.status).json({ error: `Yahoo Finance HTTP ${r.status}` });
     const json = await r.json();
