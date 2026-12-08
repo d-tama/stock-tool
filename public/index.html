@@ -1070,6 +1070,7 @@
   @media(max-width:640px){
     .picker.heat-modal{top:auto; width:auto; height:92vh;}
     .heat-map.has-data:not(.zoomed){height:1100px;}   /* 小さいマスも押せるよう、全体表示は縦に長くして送る */
+    .heat-map.has-data.many:not(.zoomed){height:2000px;}
     /* ヘッダーは2段：1段目は銘柄名と切替、2段目は一覧を開くボタン（銘柄名を潰さないため） */
     .topbar{flex-wrap:wrap; row-gap:8px;}
     .topbar .top-actions{display:contents;}
@@ -1085,6 +1086,7 @@
   .wm-close:hover{border-color:var(--ink-soft);}
   .wm-sort{display:flex; gap:6px; padding:0 18px 10px; overflow-x:auto; scrollbar-width:none; border-bottom:1px solid var(--line);}
   .wm-sort::-webkit-scrollbar{display:none;}
+  .watch-modal > :not(.list){flex-shrink:0;}   /* 件数が多くても見出し・切り替えの行を潰さない */
   .wm-sort .pill{padding:4px 12px; font-size:12px; font-family:'Zen Kaku Gothic New', sans-serif;}
   .wm-row{display:grid; grid-template-columns:minmax(0,1fr) 120px 110px 76px 64px; align-items:center; gap:14px; width:100%;
     text-align:left; border:none; background:none; color:var(--ink); cursor:pointer; padding:10px 10px; border-radius:10px;
@@ -4076,7 +4078,7 @@ async function loadHeat(market){
   const d = heatData[market] = {t: Date.now(), rows: old?.rows || [], loading: true, failed: 0};
   try{
     if(!_universe){
-      const r = await fetch('/universe.json?v=3');
+      const r = await fetch('/universe.json?v=4');
       if(!r.ok) throw new Error('universe');
       _universe = await r.json();
     }
@@ -4153,6 +4155,7 @@ function renderHeat(){
   const rows = (d?.rows || []).filter(r => !heatSector || r.sector === heatSector);
   map.classList.toggle('has-data', !!rows.length);
   map.classList.toggle('zoomed', !!heatSector);
+  map.classList.toggle('many', rows.length > 300);
   map.innerHTML = '';
   if(!rows.length) return;
 
@@ -4178,7 +4181,7 @@ function renderHeat(){
         ? `<img class="heat-logo" src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(t.domain)}&sz=64" alt="" referrerpolicy="no-referrer" style="width:${logo}px;height:${logo}px">`
         : '';
       html += `<button class="heat-tile" data-s="${esc(t.symbol)}" style="${box(t.x, t.y, w, h)};background:${heatColor(t.changePct)};font-size:${size.toFixed(1)}px"
-        aria-label="${esc(t.name)} 前日比${heatPct(t.changePct)}">${img}${showName ? `<b>${esc(t.name)}</b>` : ''}${showPct ? `<span>${heatPct(t.changePct)}</span>` : ''}</button>`;
+        aria-label="${esc(t.name)} 前日比${heatPct(t.changePct)}">${img}${showName ? `<b>${esc(heatMarket === 'us' ? t.symbol : t.name)}</b>` : ''}${showPct ? `<span>${heatPct(t.changePct)}</span>` : ''}</button>`;
     }
   }
   map.innerHTML = html;
@@ -4209,7 +4212,7 @@ new ResizeObserver(() => { if(heatOpen) renderHeat(); }).observe(document.getEle
 document.addEventListener('keydown', e => { if(e.key === 'Escape') closeHeatModal(); });
 
 // ---------- 注目銘柄の一覧（決まった銘柄を一括で判定して、当てはまるものだけ並べる） ----------
-const SCAN_MARKETS = [['jp', '日経225'], ['us', '米国の主要株']];
+const SCAN_MARKETS = [['jp', '日経225'], ['us', 'S&P500']];
 const SCAN_KINDS = [['buy', '注目'], ['sell', '過熱注意']];
 const scanData = {};   // 市場ごとの {t, items, closes, done, loading, failed}
 let scanMarket = 'jp', scanKind = 'buy', scanOpen = false, _scanReturn = null, _universe = null;
@@ -4240,7 +4243,7 @@ async function loadScan(market){
   const d = scanData[market] = {t: Date.now(), items: [], closes: {}, done: 0, loading: true, failed: 0};
   try{
     if(!_universe){
-      const r = await fetch('/universe.json?v=3');
+      const r = await fetch('/universe.json?v=4');
       if(!r.ok) throw new Error('universe');
       _universe = await r.json();
     }

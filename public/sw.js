@@ -1,4 +1,4 @@
-const CACHE = 'mkt-v32';
+const CACHE = 'mkt-v33';
 const STATIC = [
   '/',
   '/index.html',
